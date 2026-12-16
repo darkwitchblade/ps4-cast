@@ -136,7 +136,10 @@ static void favs_load(void) {
     }
 }
 static const char *ci_strstr(const char *hay, const char *needle);  // defined below
-static int g_cfgPair = 1;              // require the pairing token on mutations
+// Pairing is OPT-IN. With it on, every new phone/browser has to be paired from
+// the TV (Square opens a 2-minute window), which on a home LAN was mostly
+// friction. Turn it on in Settings if other people share the network.
+static int g_cfgPair = 0;              // require the pairing token on mutations
 // ---- pairing token ---------------------------------------------------------
 // The receiver accepts commands from anyone on the LAN. A per-install token,
 // shown on the TV (URL text + QR), gates every state-changing endpoint. Exempt
@@ -271,7 +274,7 @@ static void cfg_save(void) {
     epg_get_url(epgUrl, sizeof(epgUrl));
     // avsync is user-tuned for their TV/soundbar; losing it on every relaunch
     // (while channels/recent/resume persisted) was an inconsistency.
-    int n = snprintf(line, sizeof(line), "debug=%d\navsync=%d\npair=%d\ntlsverify=%d\nalang=%s\nslang=%s\ntz=%d\nepg=%s\n",
+    int n = snprintf(line, sizeof(line), "debug=%d\navsync=%d\npairing=%d\ntlsverify=%d\nalang=%s\nslang=%s\ntz=%d\nepg=%s\n",
                      notify_get_debug(), player_get_avsync(), g_cfgPair, tls_verify_enabled(),
                      player_audio_lang(), sub_lang(), wallclock_phone_offset(), epgUrl);
     if (n >= (int)sizeof(line)) n = (int)sizeof(line) - 1;
@@ -303,8 +306,12 @@ static void cfg_load(void) {
     if (d) notify_set_debug(atoi(d + 6));
     const char *a = strstr(buf, "avsync=");
     if (a) player_set_avsync(atoi(a + 7));
-    const char *p = strstr(buf, "pair=");
-    if (p) g_cfgPair = atoi(p + 5) ? 1 : 0;
+    // Key renamed from "pair=" when pairing became opt-in: a "pair=1" in an old
+    // config was written while ON was merely the default, not a choice the user
+    // made, so it is deliberately ignored and the new default (off) applies.
+    // Anything saved from now on uses "pairing=" and is honoured.
+    const char *p = strstr(buf, "pairing=");
+    if (p) g_cfgPair = atoi(p + 8) ? 1 : 0;
     const char *tv = strstr(buf, "tlsverify=");   // absent (older config) = on
     if (tv) tls_set_verify(atoi(tv + 10) ? 1 : 0);
     const char *al = strstr(buf, "alang=");

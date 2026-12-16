@@ -103,6 +103,12 @@ struct tls_ctx {
     // httpsrc leaves it 0 and pays no clock syscall on the video path.
     uint64_t rdDeadline;
     unsigned rdTick;
+    // Owner's abort flag (aseg's per-channel c->abort), or NULL. The polling read
+    // used to ignore aborts entirely and treat every negative recv -- including
+    // the error sceNetSocketAbort() produces -- as "not ready yet", so a stop had
+    // to wait out a 4s stall or the whole fetch deadline. prefetch_stop() joins
+    // that thread, which is how "OPENHANG stage=demux-open at=join/pref" happens.
+    const volatile int *abortFlag;
     unsigned char iobuf[BR_SSL_BUFSIZE_BIDI];
     struct {
         const br_x509_class *vtable;
@@ -185,6 +191,7 @@ static int ll_read(void *ctx, unsigned char *buf, size_t len) {
     uint64_t t0 = sceKernelGetProcessTime();
     int spins = 0;
     for (;;) {
+        if (t->abortFlag && *t->abortFlag) return -1;
         int n = sceNetRecv(t->sock, buf, len, 0);
         if (n > 0) return n;
         if (n == 0) return -1;                                   // EOF mid-record
@@ -203,6 +210,7 @@ static int ll_write(void *ctx, const unsigned char *buf, size_t len) {
     if (tc->rdDeadline) {
         uint64_t t0 = sceKernelGetProcessTime();
         for (;;) {
+            if (tc->abortFlag && *tc->abortFlag) return -1;
             int n = sceNetSend(s, buf, len, 0);
             if (n > 0) return n;
             uint64_t now = sceKernelGetProcessTime();
@@ -226,7 +234,7 @@ tls_ctx *tls_open_bounded(int sock, const char *host, uint64_t deadlineUs) {
     tls_ctx *t = malloc(sizeof(*t));
     if (!t) return NULL;
     t->sock = sock;
-    t->rdDeadline = deadlineUs; t->rdTick = 0;
+    t->rdDeadline = deadlineUs; t->rdTick = 0; t->abortFlag = 0;
     snprintf(t->host, sizeof(t->host), "%s", host ? host : "");
     t->verified = tls_verify_applies(t->host);
 
@@ -326,6 +334,8 @@ const char *tls_verify_reason(int err) {
 }
 
 const char *tls_ca_bundle_date(void) { return CA_ANCHORS_DATE; }
+
+void tls_set_abort_flag(tls_ctx *t, const volatile int *flag) { if (t) t->abortFlag = flag; }
 
 void tls_set_read_deadline(tls_ctx *t, uint64_t absUs) { if (t) { t->rdDeadline = absUs; t->rdTick = 0; } }
 

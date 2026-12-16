@@ -441,6 +441,7 @@ static int do_request(AsegCh *c, int reuse, int *status, char *loc, int loccap,
         if (c->tlsmode) {
             const char *pv_tls = watchdog_note("tls");   // handshake to a half-open host can block for seconds
             c->tls = tls_open_bounded(c->sock, c->host, c->t0 + c->budgetUs);
+            if (c->tls) tls_set_abort_flag(c->tls, &c->abort);
             watchdog_note(pv_tls); watchdog_kick();
             if (!c->tls) { conn_close(c); diag_stage(c, "tls"); return -2; }
         }

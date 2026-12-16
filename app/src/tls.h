@@ -31,6 +31,10 @@ int  tls_write(tls_ctx *t, const uint8_t *buf, int len);
 // peer and never return to the caller's own budget check.
 void tls_set_read_deadline(tls_ctx *t, uint64_t absUs);
 
+// Make reads/writes bail as soon as *flag is non-zero (NULL = never). Lets the
+// owner's teardown interrupt a fetch instead of waiting out its stall/deadline.
+void tls_set_abort_flag(tls_ctx *t, const volatile int *flag);
+
 // Last BearSSL engine error code (for diagnostics).
 int  tls_last_error(tls_ctx *t);
 
