@@ -58,6 +58,16 @@ cat > blob-page.html <<'H'
 <button class="vjs-big-play-button">Play</button>
 H
 
+# DASH (fMP4, separate audio set): $Number$ template with two video bitrates, and
+# a SegmentTimeline variant. Played via the Mac page resolver's DASH->HLS bridge.
+mkdir -p dash/num dash/tl
+$FF -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i "sine=frequency=660:sample_rate=48000" -t 60 \
+    -map 0:v -map 0:v -map 1:a -c:v libx264 -preset ultrafast -g 50 -sc_threshold 0 -pix_fmt yuv420p \
+    -filter:v:0 scale=854:480 -b:v:0 1000k -filter:v:1 scale=1280:720 -b:v:1 2500k -c:a aac -b:a 128k \
+    -f dash -seg_duration 4 -use_template 1 -use_timeline 0 -adaptation_sets "id=0,streams=v id=1,streams=a" dash/num/manifest.mpd
+$FF -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i "sine=frequency=660:sample_rate=48000" -t 60 \
+    -map 0:v -map 1:a -c:v libx264 -preset ultrafast -g 50 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 128k \
+    -f dash -seg_duration 4 -use_template 1 -use_timeline 1 -adaptation_sets "id=0,streams=v id=1,streams=a" dash/tl/manifest.mpd
 rm -f base.mp4
 touch .done
 echo "fixtures ready: $OUT ($(du -sh . | cut -f1))"

@@ -19,8 +19,11 @@ tests/device/robustness.py --soak 30        # + 30 minutes of switching/playback
 | burst | 24 switches at 1.2s, then three normal tunes all play |
 | smooth | 20s at ~25 fps with no window under 15 fps |
 | pairing | pairing on rejects a tokenless /play; restores pairing off |
+| dash_num / dash_timeline | DASH (`$Number$` and SegmentTimeline) plays via the Mac page resolver's DASH→HLS bridge, and seeks |
+| page_blob | a page whose player shows a `blob:` URL plays on the TV end to end |
 | crashlog | no new HANG / OPENHANG / crash entries during the run |
 
+The DASH and page tests start `tools/page-resolver/server.mjs` themselves (needs Node 22+ and Chrome).
 Exit status is the number of failures. The console is found automatically
 (`scripts/find-ps4.sh`); the token comes from `$PS4CAST_TOKEN`,
 `.ps4cast-token`, or `GET /token`.

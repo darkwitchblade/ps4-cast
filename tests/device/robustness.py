@@ -159,9 +159,46 @@ def t_pairing(c, U):
     back = c.post("/pairing", "0")
     return no == 401 and yes == 200 and back == 200, f"pairing on: no-token {no}, token {yes}; restored off: {back}"
 
+# ---- via the Mac page resolver (started by main) ------------------------------
+COMP = {"url": ""}
+def comp_cast(url):
+    req = urllib.request.Request(COMP["url"] + "/cast", data=json.dumps({"url": url}).encode(),
+                                 method="POST", headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r: return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e: return e.code, json.loads(e.read() or b"{}")
+    except Exception as e: return None, {"error": str(e)}
+
+def via_companion(c, page_url, wait=45):
+    if not COMP["url"]: return False, 0.0, "page resolver not running (node missing?)"
+    c.post("/stop"); time.sleep(1.5); base = c.frames(); t0 = time.time()
+    st, j = comp_cast(page_url)
+    if st != 200: return False, time.time() - t0, f"resolver -> {st} {j.get('error', '')}"
+    while time.time() - t0 < wait:
+        if c.frames() > max(base, 0) + 20: return True, time.time() - t0, f"{j.get('kind')} found in {j.get('took', 0):.0f}s"
+        s = c.status() or {}
+        if s.get("error_code"): return False, time.time() - t0, f"console: {s.get('error_message')}"
+        time.sleep(0.4)
+    return False, wait, "resolver cast, but no frames on the TV"
+
+def t_dash_num(c, U):
+    ok, s, why = via_companion(c, U("dash/num/manifest.mpd"))
+    if not ok: return False, why
+    ok2, det = seek_check(c, (40, 10), 5)
+    return ok2, f"DASH $Number$ playing in {s:.1f}s ({why}); {det}"
+
+def t_dash_timeline(c, U):
+    ok, s, why = via_companion(c, U("dash/tl/manifest.mpd"))
+    return ok, f"DASH SegmentTimeline playing in {s:.1f}s ({why})"
+
+def t_page_blob(c, U):
+    ok, s, why = via_companion(c, U("blob-page.html"))
+    return ok, f"blob: player page -> TV in {s:.1f}s ({why})"
+
 TESTS = [("sanity", t_sanity), ("seek_ts", t_seek_ts), ("seek_fmp4", t_seek_fmp4),
          ("quality_fmp4", t_quality_fmp4), ("seek_sepaudio", t_seek_sepaudio), ("dead", t_dead),
-         ("burst", t_burst), ("smooth", t_smooth), ("pairing", t_pairing)]
+         ("burst", t_burst), ("smooth", t_smooth), ("pairing", t_pairing),
+         ("dash_num", t_dash_num), ("dash_timeline", t_dash_timeline), ("page_blob", t_page_blob)]
 
 def main():
     args = sys.argv[1:]; soak = 0
@@ -171,6 +208,15 @@ def main():
     ip = find_ps4(); me = lan_ip(); srv = serve()
     U = lambda p: f"http://{me}:{PORT}/{p}"
     c = Console(ip); c.load_token()
+    comp = None
+    try:   # the Mac page resolver, for the DASH and page tests
+        env = dict(os.environ, PS4_IP=ip, **({"PS4CAST_TOKEN": c.token} if c.token else {}))
+        comp = subprocess.Popen(["node", os.path.join(ROOT, "tools", "page-resolver", "server.mjs")], env=env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(20):
+            try: urllib.request.urlopen(f"http://127.0.0.1:8766/health", timeout=1); COMP["url"] = f"http://{me}:8766"; break
+            except Exception: time.sleep(0.25)
+    except FileNotFoundError: pass
     s = c.status() or {}
     print(f"PS4 Cast v{s.get('ver')} at {ip}, fixtures at http://{me}:{PORT}/, pairing={s.get('pair')}\n")
     crash0 = len(c.crashlog_lines()); fails = 0
@@ -190,6 +236,7 @@ def main():
     fails += bool(new)
     print(f"{'FAIL' if new else 'PASS'}  crashlog       {'new: ' + ' | '.join(new) if new else 'no new HANG/OPENHANG/crash entries'}")
     c.post("/stop"); srv.shutdown()
+    if comp: comp.terminate()
     print(f"\n{fails} failed"); sys.exit(fails)
 
 if __name__ == "__main__": main()
