@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "gfx.h"
+#include "ui.h"
 #include "aseg.h"
 #include "qr.h"
 
@@ -669,34 +670,24 @@ enum { MI_AUDIO, MI_SUBS, MI_AVSYNC, MI_STATS, MI_HW, MI_COUNT };
 static int g_menuOpen = 0, g_menuSel = 0;
 
 static void draw_options_menu(Gfx *g, int statsOn) {
-    static const char *const names[MI_COUNT] = { "Audio", "Subtitles", "A/V sync", "Stream stats", "Hardware decode" };
-    char val[MI_COUNT][80];
+    char va[80], vs[80], vv[24];
     PlayerAudioTrack at[PLAYER_MAX_AUDIO];
     int acur = -1, an = player_audio_tracks(at, PLAYER_MAX_AUDIO, &acur);
-    snprintf(val[MI_AUDIO], sizeof(val[0]), "%s", an < 2 ? "Only one" : "?");
-    for (int i = 0; i < an; i++) if (at[i].id == acur) snprintf(val[MI_AUDIO], sizeof(val[0]), "%.40s  %d/%d", at[i].label, i + 1, an);
+    snprintf(va, sizeof(va), "%s", an < 2 ? "Only one" : "Default");
+    for (int i = 0; i < an; i++) if (at[i].id == acur) snprintf(va, sizeof(va), "%.32s  %d/%d", at[i].label, i + 1, an);
     SubTrack st[SUB_MAX_TRACKS];
     int scur = -1, sn = sub_tracks(st, SUB_MAX_TRACKS, &scur);
-    snprintf(val[MI_SUBS], sizeof(val[0]), "%s", sn <= 0 ? "None" : "Off");
-    for (int i = 0; i < sn; i++) if (st[i].id == scur) snprintf(val[MI_SUBS], sizeof(val[0]), "%.44s", st[i].label);
-    snprintf(val[MI_AVSYNC], sizeof(val[0]), "%+d ms", player_get_avsync());
-    snprintf(val[MI_STATS], sizeof(val[0]), "%s", statsOn ? "On" : "Off");
-    snprintf(val[MI_HW], sizeof(val[0]), "%s", player_hw_enabled() ? "On" : "Off");
-
-    int w = 640, rowH = 64, h = 112 + MI_COUNT * rowH + 56;
-    int x = g->width - w - 72, y = 120;
-    gfx_round_a(g, x, y, w, h, 20, SURF, 236);
-    gfx_text(g, x + 36, y + 30, "Options", 4, TXT);
-    for (int i = 0; i < MI_COUNT; i++) {
-        int ry = y + 104 + i * rowH;
-        if (i == g_menuSel) {
-            gfx_round_a(g, x + 16, ry - 10, w - 32, rowH - 6, 12, SURF2, 255);
-            gfx_round(g, x + 16, ry - 10, 6, rowH - 6, 3, ACCENT);
-        }
-        gfx_text(g, x + 40, ry + 4, names[i], 3, i == g_menuSel ? TXT : MUT);
-        gfx_text(g, x + w - 40 - gfx_text_w(val[i], 3), ry + 4, val[i], 3, i == g_menuSel ? ACC_LT : MUT);
-    }
-    gfx_text(g, x + 36, y + h - 46, "Up/Down choose   Left/Right or X change   O close", 2, MUT);
+    snprintf(vs, sizeof(vs), "%s", sn <= 0 ? "None" : "Off");
+    for (int i = 0; i < sn; i++) if (st[i].id == scur) snprintf(vs, sizeof(vs), "%.36s", st[i].label);
+    snprintf(vv, sizeof(vv), "%+d ms", player_get_avsync());
+    UiMenuRow rows[MI_COUNT] = {
+        [MI_AUDIO]  = { "Audio", va, an >= 2 },
+        [MI_SUBS]   = { "Subtitles", vs, sn > 0 },
+        [MI_AVSYNC] = { "A/V sync", vv, 1 },
+        [MI_STATS]  = { "Stream stats", statsOn ? "On" : "Off", 1 },
+        [MI_HW]     = { "Hardware decode", player_hw_enabled() ? "On" : "Off", 1 },
+    };
+    ui_menu(g, "Options", rows, MI_COUNT, g_menuSel);
 }
 
 // Handle a button press while the menu is open. Returns the presses it consumed.
@@ -723,18 +714,8 @@ static uint32_t options_menu_input(uint32_t pressed, int *statsOn) {
 static void draw_error_card(Gfx *g) {
     const char *msg = player_error_message();
     if (!msg || !msg[0]) return;
-    int w = 1120, h = 300, x = (g->width - w) / 2, y = (g->height - h) / 2;
-    gfx_round_a(g, x, y, w, h, 22, SURF, 242);
-    gfx_round(g, x, y, 8, h, 4, WARN);
-    gfx_text(g, x + 48, y + 36, "Can't play this", 4, TXT);
-    char line[200]; int ly = y + 104;
-    const char *p = msg;                    // naive wrap at ~70 columns, three lines max
-    for (int n = 0; *p && n < 3; n++, ly += 44) {
-        int len = (int)strlen(p); if (len > 70) { len = 70; while (len > 40 && p[len] != ' ') len--; }
-        snprintf(line, sizeof(line), "%.*s", len, p); gfx_text(g, x + 48, ly, line, 3, MUT);
-        p += len; while (*p == ' ') p++;
-    }
-    gfx_text(g, x + 48, y + h - 56, "X  Try again        O  Dismiss", 3, ACC_LT);
+    UiHint acts[] = { { UI_CROSS, "Try again" }, { UI_CIRCLE, "Dismiss" } };
+    ui_error_card(g, "Can't play this", msg, acts, 2);
 }
 
 static void draw_hud(Gfx *g, PlaybackOrigin origin) {
@@ -770,28 +751,43 @@ static void draw_hud(Gfx *g, PlaybackOrigin origin) {
         }
     }
 
-    // Audio track (only when there is a choice): R3 steps through them;
-    // subtitles (when there are any): L3. Right-aligned, stacked.
-    int hintY = barY - 44;
+    // Right column above the scrubber, bottom-up: the controls row, then the
+    // subtitle and audio choices when the video has them. Button glyphs instead
+    // of "L3"/"R3" text, at scale 3 so they read from the couch.
+    int hintY = barY - 48, rightX = barX + barW;
+    {
+        UiHint ctl[5]; int nc = 0;
+        ctl[nc++] = (UiHint){ UI_CROSS, paused ? "Play" : "Pause" };
+        ctl[nc++] = (UiHint){ UI_CIRCLE, "Stop" };
+        if (origin == PLAYBACK_IPTV) {
+            ctl[nc++] = (UiHint){ UI_UPDOWN, "Channel" };
+            ctl[nc++] = (UiHint){ UI_SQUARE, "Favourite" };
+        } else {
+            ctl[nc++] = (UiHint){ UI_R1, "Seek" };
+            ctl[nc++] = (UiHint){ UI_SQUARE, "Restart" };
+        }
+        ctl[nc++] = (UiHint){ UI_OPTIONS, "More" };
+        ui_hints(g, rightX, hintY, ctl, nc, 3, MUT, 2);
+        hintY -= 48;
+    }
     SubTrack stt[SUB_MAX_TRACKS];
     int scur = -1, sn = sub_tracks(stt, SUB_MAX_TRACKS, &scur);
     if (sn > 0) {
         const char *lab = "Off";
         for (int i = 0; i < sn; i++) if (stt[i].id == scur) lab = stt[i].label;
-        char sl[110];
-        snprintf(sl, sizeof(sl), "L3  Subtitles: %.64s", lab);
-        stext(g, barX + barW - gfx_text_w(sl, 3), hintY, sl, 3, MUT);
-        hintY -= 40;
+        char sl[96]; snprintf(sl, sizeof(sl), "Subtitles: %.60s", lab);
+        ui_hint(g, rightX - ui_hint_w(UI_L3, sl, 3), hintY, UI_L3, sl, 3, MUT);
+        hintY -= 48;
     }
     PlayerAudioTrack at[PLAYER_MAX_AUDIO];
     int acur = -1, an = player_audio_tracks(at, PLAYER_MAX_AUDIO, &acur);
     if (an >= 2) {
         int k = -1;
         for (int i = 0; i < an; i++) if (at[i].id == acur) k = i;
-        char aud[120];
-        if (k >= 0) snprintf(aud, sizeof(aud), "R3  Audio: %.60s  %d/%d", at[k].label, k + 1, an);
-        else snprintf(aud, sizeof(aud), "R3  Audio: %d tracks", an);
-        stext(g, barX + barW - gfx_text_w(aud, 3), hintY, aud, 3, MUT);
+        char aud[110];
+        if (k >= 0) snprintf(aud, sizeof(aud), "Audio: %.56s  %d/%d", at[k].label, k + 1, an);
+        else snprintf(aud, sizeof(aud), "Audio: %d tracks", an);
+        ui_hint(g, rightX - ui_hint_w(UI_R3, aud, 3), hintY, UI_R3, aud, 3, MUT);
     }
 
     if (dur > 0) {
