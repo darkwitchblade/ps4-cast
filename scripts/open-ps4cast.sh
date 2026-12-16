@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-PS4=${PS4_IP:-192.168.1.4}
+PS4=${PS4_IP:-$("$(dirname "${BASH_SOURCE[0]}")"/find-ps4.sh)}
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"/ps4-api.sh
 VER=${1:-}
 HOST=${HOST_IP:-}

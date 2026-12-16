@@ -11,7 +11,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-PS4=${PS4_IP:-192.168.1.4}
+PS4=${PS4_IP:-$("$(dirname "${BASH_SOURCE[0]}")"/find-ps4.sh)}
 CHIAKI=${PS4CAST_CHIAKI_BIN:-$ROOT/.devtools/chiaki-ng.app/Contents/MacOS/chiaki}
 CHIAKI_PROFILE=${PS4CAST_CHIAKI_PROFILE:-ps4cast-dev}
 PAIRED=${PS4CAST_REMOTE_PAIRED_MARKER:-$ROOT/.chiaki-remote.paired}

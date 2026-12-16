@@ -4,9 +4,9 @@
 # intermittent GPU crash. Pair with klog-capture.py for the system-side reason.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PS4=${PS4_IP:-192.168.1.33}
+PS4=${PS4_IP:-$("$(dirname "${BASH_SOURCE[0]}")"/find-ps4.sh)}
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"/ps4-api.sh
-HOST=${HOST_IP:-192.168.1.157}
+HOST=${HOST_IP:-$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true)}
 URL=${SOAK_URL:-http://$HOST:8010/live.m3u8}
 LOG=${SOAK_LOG:-/tmp/soak.log}
 n=0; crashes=0

@@ -12,6 +12,11 @@
 #include <orbis/Net.h>
 #include <orbis/libkernel.h>
 
+// Last non-2xx HTTP status from an open (0 = none / not an HTTP failure), so the
+// player can tell "server refused" from "unreachable" when it reports the error.
+static int g_lastHttpStatus = 0;
+int httpsrc_last_status(void) { return g_lastHttpStatus; }
+
 // Streaming HTTP(S) reader for ffmpeg's custom AVIO.
 //
 // One persistent connection per playback (or per seek): we issue a single
@@ -579,6 +584,7 @@ static void *reader_main(void *arg) {
 }
 
 int httpsrc_open(const char *url) {
+    g_lastHttpStatus = 0;
     httpsrc_close();
 
     char cur[1400];
@@ -631,6 +637,7 @@ int httpsrc_open(const char *url) {
             continue; // follow redirect
         }
         if (status != 200 && status != 206) {
+            g_lastHttpStatus = status;
             snprintf(g_dbg, sizeof(g_dbg), "http %d (%s)", status, g_host);
             conn_close(); return -4;
         }

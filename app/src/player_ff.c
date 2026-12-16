@@ -804,6 +804,18 @@ static int play_open(const char *url, int requestedHeadstart, double resumeSec) 
                  g_isLocal ? "The uploaded file is no longer available. Upload it again."
                            : (g_isHls ? "The HLS source could not be opened. Check the link or server."
                                       : "The video source could not be reached. Check the link and try again."));
+        // Say WHY, not just "could not be opened": the server answering 403
+        // (expired signed link, or a CDN that checks Referer) needs a different
+        // fix from a link that is simply dead or a server that is down.
+        int hst = g_isLocal ? 0 : (g_isHls ? aseg_last_status() : httpsrc_last_status());
+        if (hst == 401 || hst == 403)
+            snprintf(detail, sizeof(detail), "The server refused this stream (HTTP %d). The link has probably expired, or the site only allows it from its own page - send it again from the browser.", hst);
+        else if (hst == 404 || hst == 410)
+            snprintf(detail, sizeof(detail), "The stream was not found (HTTP %d). The link is dead or has expired.", hst);
+        else if (hst == 429)
+            snprintf(detail, sizeof(detail), "The server is limiting requests (HTTP 429). Wait a minute and try again.");
+        else if (hst >= 500 && hst < 600)
+            snprintf(detail, sizeof(detail), "The streaming server is failing (HTTP %d). Try again later.", hst);
         char why[64] = "";
         if (g_isHls) snprintf(why, sizeof(why), "%s", hls_unsupported_reason());
         player_teardown();

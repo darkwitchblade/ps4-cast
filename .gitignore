@@ -48,3 +48,4 @@ tests/host/*.dSYM
 # GET /token (only answered during the TV-opened pairing window) every time
 .ps4cast-token
 .ps4cast-agent-secret
+.ps4cast-ip

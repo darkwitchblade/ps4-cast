@@ -37,4 +37,7 @@ int      httpsrc_is_lan(void);        // 1 if host is a private/LAN address
 // One-line human-readable state for /status telemetry.
 const char *httpsrc_debug(void);
 
+// Last non-2xx HTTP status seen by httpsrc_open (0 = none).
+int httpsrc_last_status(void);
+
 #endif

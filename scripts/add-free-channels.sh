@@ -15,7 +15,7 @@
 #
 # Usage: PS4_IP=192.168.1.4 scripts/add-free-channels.sh
 set -uo pipefail
-PS4=${PS4_IP:-192.168.1.4}
+PS4=${PS4_IP:-$("$(dirname "${BASH_SOURCE[0]}")"/find-ps4.sh)}
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"/ps4-api.sh
 
 if ! curl -sS -m5 "http://$PS4:8080/status" >/dev/null 2>&1; then

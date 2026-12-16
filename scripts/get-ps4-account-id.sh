@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-PS4=${PS4_IP:-192.168.1.4}
+PS4=${PS4_IP:-$("$(dirname "${BASH_SOURCE[0]}")"/find-ps4.sh)}
 HOST=${HOST_IP:-}
 USER_ID=${PS4_USER_ID:?"set PS4_USER_ID to your console local user id"}
 CTRL="$ROOT/payloads/ps4cast-control"

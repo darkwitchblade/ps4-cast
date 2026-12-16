@@ -908,12 +908,65 @@ void hls_close(void) {
 // code distinguishes DNS (-2/-3) from connect (-1), HTTP status (-4), redirect
 // exhaustion (-5) and the time budget (-12).
 static int g_lastFetchRc, g_lastFetchLen;
+// ---- VOD playlist cache ------------------------------------------------------
+// An fMP4 seek or quality switch reopens the stream, and hls_open re-downloaded
+// the master AND the variant playlist every time -- 162 KB / 1,045 entries for a
+// typical film -- although a VOD playlist (#EXT-X-ENDLIST) can never change.
+// Only consulted while hls_open runs (g_plcActive): by then hls_close has joined
+// every HLS worker, so this is single-threaded and needs no lock. Live refreshes
+// on worker threads never see it. Cleared whenever the title (master URL) changes.
+#define PLC_SLOTS 4
+#define PLC_TTL_US (20ULL * 60 * 1000 * 1000)
+typedef struct { char url[2048]; char *body; int len; uint64_t at; int vod; } PlCache;
+static PlCache g_plc[PLC_SLOTS];
+static int  g_plcActive = 0;      // 1 only inside hls_open
+static int  g_plcTitleVod = 0;    // current title proved VOD -> its master is cacheable too
+static void plc_clear(void) {
+    for (int i = 0; i < PLC_SLOTS; i++) { free(g_plc[i].body); memset(&g_plc[i], 0, sizeof(g_plc[i])); }
+    g_plcTitleVod = 0;
+}
+static char *plc_get(const char *url, int *outlen) {
+    uint64_t now = sceKernelGetProcessTime();
+    for (int i = 0; i < PLC_SLOTS; i++) {
+        PlCache *e = &g_plc[i];
+        if (!e->body || strcmp(e->url, url) != 0 || now - e->at > PLC_TTL_US) continue;
+        if (!e->vod && !g_plcTitleVod) continue;          // a master: only once its title is known VOD
+        char *b = malloc((size_t)e->len + 1);
+        if (!b) return NULL;
+        memcpy(b, e->body, (size_t)e->len + 1);
+        if (outlen) *outlen = e->len;
+        return b;
+    }
+    return NULL;
+}
+static void plc_put(const char *url, const char *body, int len) {
+    int vod = strstr(body, "#EXT-X-ENDLIST") || strstr(body, "#EXT-X-PLAYLIST-TYPE:VOD");
+    int master = strstr(body, "#EXT-X-STREAM-INF") != NULL;
+    if (!vod && !master) return;                          // live media playlists change: never cache
+    if (vod) g_plcTitleVod = 1;
+    int slot = 0;
+    for (int i = 0; i < PLC_SLOTS; i++) {
+        if (g_plc[i].body && strcmp(g_plc[i].url, url) == 0) { slot = i; break; }
+        if (!g_plc[i].body || g_plc[i].at < g_plc[slot].at) slot = i;
+    }
+    PlCache *e = &g_plc[slot];
+    free(e->body); e->body = malloc((size_t)len + 1);
+    if (!e->body) { memset(e, 0, sizeof(*e)); return; }
+    memcpy(e->body, body, (size_t)len); e->body[len] = '\0';
+    e->len = len; e->vod = vod; e->at = sceKernelGetProcessTime();
+    snprintf(e->url, sizeof(e->url), "%s", url);
+}
+
 static char *fetch_all(const char *url, int *outlen) {
     uint8_t *raw = NULL;
     int len = 0;
     char fetchUrl[2048];
     snprintf(fetchUrl, sizeof(fetchUrl), "%s", url);
     hlspl_prefer_plain_s3(fetchUrl, sizeof(fetchUrl));
+    if (g_plcActive) {
+        char *hit = plc_get(url, outlen);
+        if (hit) { g_lastFetchRc = 0; trace_mark("hls playlist cache hit %s", url); return hit; }
+    }
     int frc = aseg_fetch_ch(ASEG_CH_PLAYLIST, fetchUrl, &raw, &len);
     g_lastFetchRc = frc; g_lastFetchLen = len;
     if (frc != 0 || !raw || len <= 0 || len >= PLAYLIST_CAP) {
@@ -925,6 +978,7 @@ static char *fetch_all(const char *url, int *outlen) {
     memcpy(buf, raw, (size_t)len);
     buf[len] = '\0';
     free(raw);
+    if (g_plcActive) plc_put(url, buf, len);
     if (outlen) *outlen = len;
     return buf;
 }
@@ -1156,9 +1210,13 @@ int hls_take_variant_switch(void) {
     return 1;
 }
 
-int hls_open(const char *url) {
+static int hls_open_body(const char *url);
+// Wrapper so the playlist-cache window closes on EVERY return path of the body.
+int hls_open(const char *url) { int rc = hls_open_body(url); g_plcActive = 0; return rc; }
+static int hls_open_body(const char *url) {
     if (strncmp(url ? url : "", g_lastMasterUrl, sizeof(g_lastMasterUrl)) != 0) {
         g_preferVariant = -1;               // different title: start fresh
+        plc_clear();
         snprintf(g_lastMasterUrl, sizeof(g_lastMasterUrl), "%s", url ? url : "");
     }
     g_variantSwitchPending = 0;
@@ -1180,6 +1238,7 @@ int hls_open(const char *url) {
     g_aLastRc = g_aLastBytes = g_aLastMs = g_aFailCount = 0; g_aLastUrl[0] = '\0';
 
     int len = 0;
+    g_plcActive = 1;                 // cleared by every return below (hls_open_body wrapper)
     char *body = fetch_all(url, &len);
     if (!body) { snprintf(g_dbg, sizeof(g_dbg),
                           "hls fetch failed rc=%d len=%d st=%d[%s] at=%s %s",
@@ -1218,6 +1277,10 @@ int hls_open(const char *url) {
         }
         if (g_initSeg) {
             int fixedVariant = hlspl_pick_fmp4_start_variant(&g_pl, g_autoMaxHeight);
+            // A quality switch picked the variant: keep it. Re-picking here undid
+            // every DOWNshift (back to the highest allowed), so a connection that
+            // could not sustain 1080p could never step down.
+            if (g_preferVariant >= 0) fixedVariant = -1;
             if (fixedVariant >= 0 && fixedVariant != g_curVariant &&
                 load_variant(fixedVariant) != 0) {
                 free(body);

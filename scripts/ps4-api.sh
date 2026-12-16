@@ -9,7 +9,12 @@
 # order: $PS4CAST_TOKEN, a gitignored .ps4cast-token file at the repo root, or
 # GET /token (which only answers while the console's pairing window is open --
 # press Square on PS4 Cast's Cast home screen).
-PS4=${PS4:-192.168.1.4}
+# NOTE: PS4 is also bash's xtrace prompt, which bash pre-sets to "+ ", so a plain
+# ${PS4:-default} silently yields "+ ". Keep PS4 only if a caller set it to an IP.
+case "${PS4:-}" in
+  [0-9]*.[0-9]*.[0-9]*.[0-9]*) ;;
+  *) PS4=${PS4_IP:-$("$(dirname "${BASH_SOURCE[0]}")"/find-ps4.sh)} ;;
+esac
 
 ps4_token() {
     if [ -n "${PS4CAST_TOKEN:-}" ]; then

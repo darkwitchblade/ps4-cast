@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PS4=${PS4_IP:-192.168.1.253}
+PS4=${PS4_IP:-$("$(dirname "${BASH_SOURCE[0]}")"/find-ps4.sh)}
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 "$ROOT/scripts/close-ps4cast.sh" || true

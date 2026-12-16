@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PS4=${PS4_IP:-192.168.1.253}
-HOST=${HOST_IP:-192.168.1.139}
+PS4=${PS4_IP:-$("$(dirname "${BASH_SOURCE[0]}")"/find-ps4.sh)}
+HOST=${HOST_IP:-$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true)}
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CALLBACK_LOG=${CALLBACK_LOG:-/tmp/ps4cast_app_status.txt}
 CALLBACK_PID=${CALLBACK_PID:-/tmp/ps4cast_app_status.pid}

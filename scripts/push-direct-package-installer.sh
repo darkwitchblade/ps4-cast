@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PS4=${PS4_IP:-192.168.1.4}
+PS4=${PS4_IP:-$("$(dirname "${BASH_SOURCE[0]}")"/find-ps4.sh)}
 HOST=${HOST_IP:-}
 PKG=${1:-}
 DPI=${PS4CAST_DPI_BIN:-/Applications/DirectPackageInstaller.app/Contents/MacOS/DirectPackageInstaller.Desktop}
