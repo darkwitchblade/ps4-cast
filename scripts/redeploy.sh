@@ -66,6 +66,7 @@ free_ports
 python3 -u scripts/push-goldhen-dpi.py \
   --host "$HOST" --ps4 "$PS4" --pkg "dist/PS4-Cast-v$VER.pkg" \
   --payload "$DPI_PAYLOAD" --agent-port 9192 --ready-timeout 180 \
+  --rearm-wait "${PS4CAST_REARM_WAIT:-180}" \
   2>&1 | tee /tmp/ps4cast_dpi_deploy.log
 rc=${PIPESTATUS[0]}
 if [ "$rc" -ne 0 ] || ! grep -q "install ready: READY " /tmp/ps4cast_dpi_deploy.log; then

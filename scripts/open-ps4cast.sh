@@ -96,6 +96,17 @@ else
   paired_profile="$(sed -n 's/^profile=//p' "$PAIRED" | head -1)"
   [ -n "$paired_profile" ] && CHIAKI_PROFILE="$paired_profile"
   [ -n "$nickname" ] || { echo "Remote Play pairing marker has no nickname." >&2; exit 2; }
+  # The marker can outlive the registration it describes (a chiaki-ng update
+  # wiped the profile once), which made every deploy end in "No configuration
+  # found". If the profile no longer knows this console, ask for an icon launch
+  # instead of failing, and say how to restore auto-launch.
+  if ! defaults read "com.chiaki.Chiaki-$CHIAKI_PROFILE" 2>/dev/null | grep -q "$nickname"; then
+    echo "Remote Play registration for $nickname is gone from Chiaki profile '$CHIAKI_PROFILE'." >&2
+    echo "Restore auto-launch once with: scripts/setup-remote-launch.sh (needs a PIN from the PS4)." >&2
+    echo ">> Open PS4 Cast from the home-screen icon." >&2
+    wait_up
+    exit $?
+  fi
 
   echo "Opening an authenticated Remote Play session for $nickname..."
   : > "$CHIAKI_LOG"

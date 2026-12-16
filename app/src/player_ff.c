@@ -701,6 +701,22 @@ void player_set_audio_lang(const char *lang) {
 }
 const char *player_audio_lang(void) { return g_aLangPref; }
 
+// Name the cause of an HTTP failure for the TV, instead of a generic "could not be
+// opened": an expired/Referer-gated link, a dead link, rate limiting and a failing
+// server each need a different fix. Returns 1 if `st` was such a failure.
+static int http_failure_message(int st, char *out, size_t n) {
+    if (st == 401 || st == 403)
+        snprintf(out, n, "The server refused this stream (HTTP %d). The link has probably expired, or the site only allows it from its own page - send it again from the browser.", st);
+    else if (st == 404 || st == 410)
+        snprintf(out, n, "The stream was not found (HTTP %d). The link is dead or has expired.", st);
+    else if (st == 429)
+        snprintf(out, n, "The server is limiting requests (HTTP 429). Wait a minute and try again.");
+    else if (st >= 500 && st < 600)
+        snprintf(out, n, "The streaming server is failing (HTTP %d). Try again later.", st);
+    else return 0;
+    return 1;
+}
+
 static int play_open(const char *url, int requestedHeadstart, double resumeSec) {
     g_playStage = "enter";
     unsigned vfGen0 = tls_verify_failure(NULL, 0, NULL);
@@ -808,14 +824,7 @@ static int play_open(const char *url, int requestedHeadstart, double resumeSec) 
         // (expired signed link, or a CDN that checks Referer) needs a different
         // fix from a link that is simply dead or a server that is down.
         int hst = g_isLocal ? 0 : (g_isHls ? aseg_last_status() : httpsrc_last_status());
-        if (hst == 401 || hst == 403)
-            snprintf(detail, sizeof(detail), "The server refused this stream (HTTP %d). The link has probably expired, or the site only allows it from its own page - send it again from the browser.", hst);
-        else if (hst == 404 || hst == 410)
-            snprintf(detail, sizeof(detail), "The stream was not found (HTTP %d). The link is dead or has expired.", hst);
-        else if (hst == 429)
-            snprintf(detail, sizeof(detail), "The server is limiting requests (HTTP 429). Wait a minute and try again.");
-        else if (hst >= 500 && hst < 600)
-            snprintf(detail, sizeof(detail), "The streaming server is failing (HTTP %d). Try again later.", hst);
+        http_failure_message(hst, detail, sizeof(detail));
         char why[64] = "";
         if (g_isHls) snprintf(why, sizeof(why), "%s", hls_unsupported_reason());
         player_teardown();
@@ -889,13 +898,22 @@ static int play_open(const char *url, int requestedHeadstart, double resumeSec) 
     op_abort_window((!g_isLocal && !g_isHls) ? OP_ABORT_HTTPSRC : 0);
     int rc = avformat_open_input(&g_fmt, "stream", NULL, NULL);
     if (rc < 0) {
+        // An HLS demuxer that cannot open almost always starved: the playlist was
+        // fine but its SEGMENTS failed. Read their HTTP status before teardown --
+        // a dead channel (segments 404) used to be reported as a bad "format".
+        int segSt = 0;
+        if (g_isHls) { segSt = httpsrc_last_status(); if (segSt < 400) segSt = aseg_last_status(); }
+        char segMsg[200] = "";
+        int haveSegMsg = g_isHls && http_failure_message(segSt, segMsg, sizeof(segMsg));
         player_teardown();
         // For HLS the demuxer starves only when segment delivery fails; carry
         // the reader's own failure detail into /status instead of failing blind.
         snprintf(g_sourceErrorDiag, sizeof(g_sourceErrorDiag), "%s",
                  g_isHls ? hls_debug() : "");
-        if (!set_cert_error(vfGen0))
-            player_set_error("format", "This stream format could not be opened. Try software decode or another source.");
+        if (!set_cert_error(vfGen0)) {
+            if (haveSegMsg) player_set_error("source", segMsg);
+            else player_set_error("format", "This stream format could not be opened. Try software decode or another source.");
+        }
         return -2;
     }
     g_playStage = "probe";

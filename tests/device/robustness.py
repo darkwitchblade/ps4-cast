@@ -63,9 +63,15 @@ class Console:
         return [l for l in (self.get("/crashlog") or "").splitlines() if l.strip()]
 
 def serve():
-    h = functools.partial(http.server.SimpleHTTPRequestHandler, directory=FIX)
-    h.log_message = lambda *a, **k: None
-    class S(socketserver.ThreadingMixIn, http.server.HTTPServer): daemon_threads = True; allow_reuse_address = True
+    class H(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a): pass                # quiet: results only
+    h = functools.partial(H, directory=FIX)
+    class S(socketserver.ThreadingMixIn, http.server.HTTPServer):
+        daemon_threads = True; allow_reuse_address = True
+        def handle_error(self, request, addr):
+            # The console hangs up mid-segment on every stop/seek; that is normal.
+            if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+                super().handle_error(request, addr)
     srv = S(("0.0.0.0", PORT), h)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
@@ -132,7 +138,8 @@ def t_dead(c, U):
     t0 = time.time(); ok, s, why = play(c, U("dead/index.m3u8"), wait=45)
     gave_up = time.time() - t0
     ok2, s2, why2 = play(c, U("ts/index.m3u8"))
-    return (not ok) and gave_up < 40 and ok2, \
+    honest = "not found" in why or "404" in why
+    return (not ok) and gave_up < 40 and ok2 and honest, \
         f"dead channel gave up after {gave_up:.0f}s ({why}); next tune {'OK' if ok2 else 'FAILED'} in {s2:.1f}s"
 
 def t_burst(c, U):

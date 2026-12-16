@@ -577,6 +577,13 @@ def main() -> int:
             print("agent: resident deployment service bootstrapped")
 
         print(f"install status: {install_status}")
+        # An agent bootstrapped before the AppExists fix misreads a one-byte bool:
+        # "exists=-255" (0xFFFFFF01) with rc=0 means the title DOES exist. Accept it
+        # so that agent, resident until the next reboot, stops failing good installs.
+        m = re.search(r"ERROR timeout .*exists=(-?\d+) rc=0\b", install_status)
+        if m and (int(m.group(1)) & 0xFF) == 1:
+            print("install status: old resident agent misread AppExists (low byte = 1): treating as READY")
+            install_status = "READY " + install_status[len("ERROR timeout "):]
         if not install_status.startswith("READY "):
             print(f"install did not become ready: {install_status}", file=sys.stderr)
             return 1

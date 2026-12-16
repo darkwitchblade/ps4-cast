@@ -191,15 +191,25 @@ static void title_of(const char *contentId, char out[10]) {
 // only that one -- first, and wait until AppInstUtil no longer reports it (the
 // readiness check below would otherwise see the old copy). 0 = nothing to
 // remove or removed; else the failing rc (-1 = still present after the wait).
-static int remove_installed(Agent *a, const char *title) {
+// sceAppInstUtilAppExists writes a ONE-BYTE bool into its int32 out parameter;
+// the upper bytes keep whatever was there. The readiness loop initialised it to
+// -1, so "exists" came back as 0xFFFFFF01 (-255), never == 1, and every install
+// waited out the full timeout and reported failure although it had succeeded.
+// Returns 1/0 for exists/absent, or -1 if the call itself failed (rc in *rc).
+static int app_exists(Agent *a, const char *title, int *rc) {
     int32_t e = 0;
-    if (slen(title) != 9 || !a->appExists || a->appExists(title, &e) != 0 || e != 1) return 0;
+    int r = a->appExists ? a->appExists(title, &e) : -2;
+    if (rc) *rc = r;
+    return r == 0 ? ((e & 0xFF) != 0) : -1;
+}
+
+static int remove_installed(Agent *a, const char *title) {
+    if (slen(title) != 9 || app_exists(a, title, 0) != 1) return 0;
     if (!a->appUninstall) return -1;
     int rv = a->appUninstall(title);
     if (rv != 0) return rv;
     for (int s = 0; s < AGENT_UNINSTALL_WAIT_S; s++) {
-        e = 1;
-        if (a->appExists(title, &e) == 0 && e == 0) return 0;
+        if (app_exists(a, title, 0) == 0) return 0;
         sleep_ms(1000);
     }
     return -1;
@@ -262,10 +272,8 @@ static void do_install(Agent *a) {
     // only AppExists is consulted -- see STEERING.md).
     int stable = 0, exists = -1, erc = -1;
     for (int s = 0; s < AGENT_READY_TIMEOUT_S; s++) {
-        int32_t e = -1;
-        erc = a->appExists ? a->appExists(title, &e) : -2;
-        exists = e;
-        stable = (erc == 0 && e == 1) ? stable + 1 : 0;
+        exists = app_exists(a, title, &erc);
+        stable = (exists == 1) ? stable + 1 : 0;
         if (stable >= AGENT_READY_STABLE) break;
         sleep_ms(1000);
     }
