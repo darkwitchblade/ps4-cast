@@ -631,11 +631,15 @@ async function confirmHandoff(){
 var COMPANION='';
 function isMediaLink(u){return /\|/.test(u)||/\.(m3u8?|mp4|m4v|mkv|webm|mov|avi|m2ts|ts|mp3|aac|flac|wav)(\?|#|$)/i.test(u)}
 async function cast(){var u=$('u').value.trim();if(!u){msg('Enter a link first');$('u').focus();return}setMode('cast');$('failure').hidden=true;busy(true);
- if(COMPANION&&!isMediaLink(u)){msg('Finding the video on that page…');
-  try{var r=await fetch(COMPANION+'/cast',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:u})});var j=await r.json();
-   if(r.ok){msg('Found '+(j.kind||'stream').toUpperCase()+' in '+Math.round(j.took||0)+'s — playing');return}
+ if(COMPANION&&!isMediaLink(u)){
+  /* The resolver answers only when done (often 5-15s): narrate what it is doing
+     so the wait reads as progress, not a hang. */
+  var t0=Date.now(),steps=['Opening the page…','Starting its player…','Looking for the video stream…','Still looking — some players are slow…'];
+  var tick=function(){var s=Math.floor((Date.now()-t0)/1000);msg(steps[Math.min(steps.length-1,Math.floor(s/4))]+'  '+s+'s')};tick();var iv=setInterval(tick,1000);
+  try{var r=await fetch(COMPANION+'/cast',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:u})});var j=await r.json();clearInterval(iv);
+   if(r.ok){msg('Found '+(j.kind||'stream').toUpperCase()+' in '+Math.round(j.took||0)+'s — sending to the TV');return}
    busy(false);msg(j.error||'No video found on that page');return}
-  catch(e){msg('Page resolver unreachable — trying from the TV…')}}
+  catch(e){clearInterval(iv);msg('Page resolver unreachable — trying from the TV…')}}
  msg('Casting…');await post('/avplay',u)}
 function pick(u){setMode('cast');$('u').value=u;cast()}
 async function stop(){busy(false);await post('/stop');msg('Stopped')}

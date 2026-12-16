@@ -641,6 +641,102 @@ static void *remote_thread_main(void *arg) {
 static int    g_scrubActive = 0;
 static double g_scrubTarget = 0;
 
+// ---- shared track cycling (L3/R3 and the Options menu use the same path) ----
+static void cycle_subtitles(void) {
+    SubTrack st[SUB_MAX_TRACKS];
+    int scur = -1, sn = sub_tracks(st, SUB_MAX_TRACKS, &scur);
+    if (sn <= 0) { notify("No subtitles for this video (add a file from the web controls)"); return; }
+    int k = -1;
+    for (int i = 0; i < sn; i++) if (st[i].id == scur) k = i;
+    k++;                                   // -1 (off) -> 0 -> ... -> sn (off)
+    if (k >= sn) { sub_select(-1); notify("Subtitles off"); }
+    else if (sub_select(st[k].id) == 0) notify("Subtitles: %s", st[k].label);
+}
+static void cycle_audio(void) {
+    PlayerAudioTrack at[PLAYER_MAX_AUDIO];
+    int acur = -1, an = player_audio_tracks(at, PLAYER_MAX_AUDIO, &acur);
+    if (an < 2) { notify("This video has a single audio track"); return; }
+    int k = 0;
+    for (int i = 0; i < an; i++) if (at[i].id == acur) k = i;
+    k = (k + 1) % an;
+    if (player_select_audio(at[k].id) == 0) notify("Audio: %s", at[k].label);
+}
+
+// ---- Options menu (Options button during playback) ---------------------------
+// One place for the settings that otherwise mean memorising L3/R3/touchpad.
+// Drawn only while open, so it costs nothing during normal playback.
+enum { MI_AUDIO, MI_SUBS, MI_AVSYNC, MI_STATS, MI_HW, MI_COUNT };
+static int g_menuOpen = 0, g_menuSel = 0;
+
+static void draw_options_menu(Gfx *g, int statsOn) {
+    static const char *const names[MI_COUNT] = { "Audio", "Subtitles", "A/V sync", "Stream stats", "Hardware decode" };
+    char val[MI_COUNT][80];
+    PlayerAudioTrack at[PLAYER_MAX_AUDIO];
+    int acur = -1, an = player_audio_tracks(at, PLAYER_MAX_AUDIO, &acur);
+    snprintf(val[MI_AUDIO], sizeof(val[0]), "%s", an < 2 ? "Only one" : "?");
+    for (int i = 0; i < an; i++) if (at[i].id == acur) snprintf(val[MI_AUDIO], sizeof(val[0]), "%.40s  %d/%d", at[i].label, i + 1, an);
+    SubTrack st[SUB_MAX_TRACKS];
+    int scur = -1, sn = sub_tracks(st, SUB_MAX_TRACKS, &scur);
+    snprintf(val[MI_SUBS], sizeof(val[0]), "%s", sn <= 0 ? "None" : "Off");
+    for (int i = 0; i < sn; i++) if (st[i].id == scur) snprintf(val[MI_SUBS], sizeof(val[0]), "%.44s", st[i].label);
+    snprintf(val[MI_AVSYNC], sizeof(val[0]), "%+d ms", player_get_avsync());
+    snprintf(val[MI_STATS], sizeof(val[0]), "%s", statsOn ? "On" : "Off");
+    snprintf(val[MI_HW], sizeof(val[0]), "%s", player_hw_enabled() ? "On" : "Off");
+
+    int w = 640, rowH = 64, h = 112 + MI_COUNT * rowH + 56;
+    int x = g->width - w - 72, y = 120;
+    gfx_round_a(g, x, y, w, h, 20, SURF, 236);
+    gfx_text(g, x + 36, y + 30, "Options", 4, TXT);
+    for (int i = 0; i < MI_COUNT; i++) {
+        int ry = y + 104 + i * rowH;
+        if (i == g_menuSel) {
+            gfx_round_a(g, x + 16, ry - 10, w - 32, rowH - 6, 12, SURF2, 255);
+            gfx_round(g, x + 16, ry - 10, 6, rowH - 6, 3, ACCENT);
+        }
+        gfx_text(g, x + 40, ry + 4, names[i], 3, i == g_menuSel ? TXT : MUT);
+        gfx_text(g, x + w - 40 - gfx_text_w(val[i], 3), ry + 4, val[i], 3, i == g_menuSel ? ACC_LT : MUT);
+    }
+    gfx_text(g, x + 36, y + h - 46, "Up/Down choose   Left/Right or X change   O close", 2, MUT);
+}
+
+// Handle a button press while the menu is open. Returns the presses it consumed.
+static uint32_t options_menu_input(uint32_t pressed, int *statsOn) {
+    if (pressed & ORBIS_PAD_BUTTON_UP)   g_menuSel = (g_menuSel + MI_COUNT - 1) % MI_COUNT;
+    if (pressed & ORBIS_PAD_BUTTON_DOWN) g_menuSel = (g_menuSel + 1) % MI_COUNT;
+    int dir = (pressed & (ORBIS_PAD_BUTTON_RIGHT | ORBIS_PAD_BUTTON_CROSS)) ? 1 :
+              (pressed & ORBIS_PAD_BUTTON_LEFT) ? -1 : 0;
+    if (dir) switch (g_menuSel) {
+        case MI_AUDIO:  cycle_audio(); break;
+        case MI_SUBS:   cycle_subtitles(); break;
+        case MI_AVSYNC: player_set_avsync(player_get_avsync() + dir * 50); httpd_settings_changed(); break;
+        case MI_STATS:  *statsOn = !*statsOn; break;
+        case MI_HW:     player_set_hw(!player_hw_enabled());
+                        notify(player_hw_enabled() ? "Hardware decode on (next video)" : "Software decode (next video)"); break;
+    }
+    if (pressed & (ORBIS_PAD_BUTTON_CIRCLE | ORBIS_PAD_BUTTON_OPTIONS)) g_menuOpen = 0;
+    return pressed;                         // everything is the menu's while it is open
+}
+
+// ---- playback error card ------------------------------------------------------
+// The player has always produced a specific message (expired link, 404, DRM...),
+// but the TV only flashed a toast. Keep it on screen with the two useful actions.
+static void draw_error_card(Gfx *g) {
+    const char *msg = player_error_message();
+    if (!msg || !msg[0]) return;
+    int w = 1120, h = 300, x = (g->width - w) / 2, y = (g->height - h) / 2;
+    gfx_round_a(g, x, y, w, h, 22, SURF, 242);
+    gfx_round(g, x, y, 8, h, 4, WARN);
+    gfx_text(g, x + 48, y + 36, "Can't play this", 4, TXT);
+    char line[200]; int ly = y + 104;
+    const char *p = msg;                    // naive wrap at ~70 columns, three lines max
+    for (int n = 0; *p && n < 3; n++, ly += 44) {
+        int len = (int)strlen(p); if (len > 70) { len = 70; while (len > 40 && p[len] != ' ') len--; }
+        snprintf(line, sizeof(line), "%.*s", len, p); gfx_text(g, x + 48, ly, line, 3, MUT);
+        p += len; while (*p == ' ') p++;
+    }
+    gfx_text(g, x + 48, y + h - 56, "X  Try again        O  Dismiss", 3, ACC_LT);
+}
+
 static void draw_hud(Gfx *g, PlaybackOrigin origin) {
     double cur = 0, dur = 0;
     player_progress(&cur, &dur);
@@ -663,6 +759,16 @@ static void draw_hud(Gfx *g, PlaybackOrigin origin) {
     const char *state = paused ? "Paused" : (origin == PLAYBACK_IPTV ? "Live TV" : "Playing");
     gfx_circle(g, barX + 6, barY - 32, 6, paused ? WARN : LIVE);
     stext(g, barX + 24, barY - 44, state, 3, paused ? WARN : TXT);
+    {   // Quality badge: shows adaptive streaming at work, and HW vs software decode.
+        int vw = 0, vh = 0, vhw = 0;
+        if (player_video_info(&vw, &vh, &vhw)) {
+            char q[48];
+            const char *tier = vh >= 2000 ? "4K" : vh >= 1000 ? "1080p" : vh >= 700 ? "720p" : vh >= 470 ? "480p" : NULL;
+            if (tier) snprintf(q, sizeof(q), "%s  %s", tier, vhw ? "HW" : "SW");
+            else snprintf(q, sizeof(q), "%dp  %s", vh, vhw ? "HW" : "SW");
+            stext(g, barX + 24 + gfx_text_w(state, 3) + 32, barY - 44, q, 3, MUT);
+        }
+    }
 
     // Audio track (only when there is a choice): R3 steps through them;
     // subtitles (when there are any): L3. Right-aligned, stacked.
@@ -1144,6 +1250,25 @@ int main(void) {
         // Touchpad toggles the lightweight stream-stats overlay.
         if (pressed & ORBIS_PAD_BUTTON_TOUCH_PAD) statsOn = !statsOn;
 
+        // Options menu owns the pad while open; Options opens it during playback
+        // (it used to be a second pause button -- X still pauses).
+        if (!player_started()) g_menuOpen = 0;
+        if (g_menuOpen) { options_menu_input(pressed, &statsOn); pressed = 0; }
+        else if (player_started() && (pressed & ORBIS_PAD_BUTTON_OPTIONS)) {
+            g_menuOpen = 1; g_menuSel = 0; pressed &= ~ORBIS_PAD_BUTTON_OPTIONS;
+        }
+        // Playback error card: X retries the same source, O dismisses.
+        if (!player_started() && player_error_message()[0] && pressed) {
+            if (pressed & ORBIS_PAD_BUTTON_CROSS) {
+                const char *again = httpd_last_push();
+                player_clear_error();
+                if (again && again[0]) player_play_async(again);
+                pressed = 0;
+            } else if (pressed & ORBIS_PAD_BUTTON_CIRCLE) {
+                player_clear_error(); pressed = 0;
+            }
+        }
+
         // Sample download throughput (~2.5 Hz) and presented-frame rate (1 Hz).
         // Short 400ms window so the on-screen speed updates in near-real-time;
         // EMA smooths the burstiness of HLS segment fetches without lagging a
@@ -1440,7 +1565,7 @@ int main(void) {
 
         if (player_started() && pressed) {
             hudUntil = sceKernelGetProcessTime() + 5000000ULL;
-            if (pressed & (ORBIS_PAD_BUTTON_CROSS | ORBIS_PAD_BUTTON_OPTIONS)) {
+            if (pressed & ORBIS_PAD_BUTTON_CROSS) {
                 player_pause(!player_is_paused());
                 hudUntil = sceKernelGetProcessTime() + 9000000ULL;
             }
@@ -1457,33 +1582,8 @@ int main(void) {
                 guideOpen = 0;
                 everDrew = 0; reconnecting = 0; reconnects = 0;
             }
-            if (pressed & ORBIS_PAD_BUTTON_L3) {
-                // Subtitles: off -> each track -> off.
-                SubTrack st[SUB_MAX_TRACKS];
-                int scur = -1, sn = sub_tracks(st, SUB_MAX_TRACKS, &scur);
-                if (sn > 0) {
-                    int k = -1;
-                    for (int i = 0; i < sn; i++) if (st[i].id == scur) k = i;
-                    k++;                                   // -1 (off) -> 0 -> ... -> sn (off)
-                    if (k >= sn) { sub_select(-1); notify("Subtitles off"); }
-                    else if (sub_select(st[k].id) == 0) notify("Subtitles: %s", st[k].label);
-                } else {
-                    notify("No subtitles for this video (add a file from the web controls)");
-                }
-            }
-            if (pressed & ORBIS_PAD_BUTTON_R3) {
-                // Next audio track (the switch reopens at this position).
-                PlayerAudioTrack at[PLAYER_MAX_AUDIO];
-                int acur = -1, an = player_audio_tracks(at, PLAYER_MAX_AUDIO, &acur);
-                if (an >= 2) {
-                    int k = 0;
-                    for (int i = 0; i < an; i++) if (at[i].id == acur) k = i;
-                    k = (k + 1) % an;
-                    if (player_select_audio(at[k].id) == 0) notify("Audio: %s", at[k].label);
-                } else {
-                    notify("This video has a single audio track");
-                }
-            }
+            if (pressed & ORBIS_PAD_BUTTON_L3) cycle_subtitles();
+            if (pressed & ORBIS_PAD_BUTTON_R3) cycle_audio();
         }
 
         // In-app EXIT: TRIANGLE closes PS4 Cast back to the home menu via the
@@ -1738,6 +1838,11 @@ int main(void) {
             draw_stats_overlay(&g, netBps, fpsVal);
             player_request_bar_clear();   // stats top rows sit on the top bar
         }
+        if (g_menuOpen && player_started()) {
+            draw_options_menu(&g, statsOn);
+            player_request_bar_clear();   // the panel can overlap a letterbox bar
+        }
+        if (!player_started() && player_error_message()[0]) draw_error_card(&g);
 
         gfx_present(&g, frameID++);
     }

@@ -50,6 +50,7 @@ int  player_buffer_pct(void);        // read-ahead buffer level, 0-100
 uint64_t player_rx_total(void);      // total network bytes pulled (active source)
 void player_set_avsync(int ms);      // +ms delays video (video-ahead), -ms advances it
 int  player_get_avsync(void);        // current A/V sync trim, ms
+int  player_video_info(int *w, int *h, int *hw); // presented size + HW decode; 0 before the first frame
 
 // Audio tracks: the stream's audio streams (MKV/MP4/TS languages) or, for HLS
 // with separate audio, its renditions. Any thread.

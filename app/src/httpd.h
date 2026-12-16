@@ -63,4 +63,7 @@ int  httpd_pairing_required(void);
 void httpd_pairing_window_open(int seconds);
 int  httpd_pairing_window_left(void);   // seconds left, 0 = closed
 
+// Persist settings changed outside the web API (the TV's Options menu).
+void httpd_settings_changed(void);
+
 #endif

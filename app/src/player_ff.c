@@ -54,6 +54,9 @@ static int               g_vstream = -1;
 // converted to Annex B by g_bsf and decoded by vdec_hw into NV12 frames that
 // flow through the SAME frame queue / sync / scale path as software frames.
 static int               g_useHw = 0;
+// Size of the frame actually presented (0 until the first one), for the TV's
+// quality badge -- the same value /status reports as "playing WxH".
+static volatile int      g_shownW = 0, g_shownH = 0;
 static int               g_interlaced = 0;   // source is interlaced -> bob-deinterlace
 // Which stage of play_open (opener worker) is executing, for the watchdog's
 // HANG/OPENHANG crash log. Four
@@ -717,7 +720,15 @@ static int http_failure_message(int st, char *out, size_t n) {
     return 1;
 }
 
+int player_video_info(int *w, int *h, int *hw) {
+    if (w) *w = g_shownW;
+    if (h) *h = g_shownH;
+    if (hw) *hw = g_useHw;
+    return g_shownW > 0 && g_shownH > 0;
+}
+
 static int play_open(const char *url, int requestedHeadstart, double resumeSec) {
+    g_shownW = g_shownH = 0;
     g_playStage = "enter";
     unsigned vfGen0 = tls_verify_failure(NULL, 0, NULL);
     uint64_t swt0 = sceKernelGetProcessTime();   // channel-switch stage timing (-> g_swDiag, shown in /status)
@@ -3083,6 +3094,7 @@ static int render_threaded(Gfx *g) {
         if (!g_gotFrame) {
             g_gotFrame = 1; g_startProc = sceKernelGetProcessTime(); g_startPts = showPts;
             snprintf(g_status, sizeof(g_status), "playing %dx%d", show->width, show->height);
+            g_shownW = show->width; g_shownH = show->height;
         }
         g_curSec = showPts / 1000000.0;
         sub_set_clock(showPts);
@@ -3185,6 +3197,7 @@ int player_render(Gfx *g) {
             g_gotFrame = 1;
             g_vdec->skip_frame = AVDISCARD_DEFAULT;
             snprintf(g_status, sizeof(g_status), "playing %dx%d", g_frame->width, g_frame->height);
+            g_shownW = g_frame->width; g_shownH = g_frame->height;
         } else {
             // lag (us) > 0 = video is behind the master clock.
             int64_t lag;

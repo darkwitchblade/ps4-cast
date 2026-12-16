@@ -290,6 +290,8 @@ static void cfg_save(void) {
     sceKernelWrite(fd, line, n);
     sceKernelClose(fd);
 }
+void httpd_settings_changed(void) { cfg_save(); }
+
 static void cfg_load(void) {
     int fd = sceKernelOpen(CFG_PATH, 0 /*O_RDONLY*/, 0);
     if (fd < 0) return;

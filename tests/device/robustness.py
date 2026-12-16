@@ -213,7 +213,11 @@ def main():
     if not os.path.exists(os.path.join(FIX, ".done")):
         subprocess.run([os.path.join(ROOT, "tests", "device", "make_fixtures.sh")], check=True)
     ip = find_ps4(); me = lan_ip(); srv = serve()
-    U = lambda p: f"http://{me}:{PORT}/{p}"
+    # A unique query per run: the app resumes VOD at the last watched position
+    # (keyed by URL), so a re-played fixture would start partway in and hit its
+    # end mid-test -- which once looked exactly like a playback stall.
+    run_id = int(time.time())
+    U = lambda p: f"http://{me}:{PORT}/{p}" + ("" if p.endswith(".html") else f"?run={run_id}")
     c = Console(ip); c.load_token()
     comp = None
     try:   # the Mac page resolver, for the DASH and page tests

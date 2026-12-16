@@ -68,6 +68,15 @@ $FF -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i "sine=frequency=660:s
 $FF -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i "sine=frequency=660:sample_rate=48000" -t 60 \
     -map 0:v -map 1:a -c:v libx264 -preset ultrafast -g 50 -sc_threshold 0 -pix_fmt yuv420p -c:a aac -b:a 128k \
     -f dash -seg_duration 4 -use_template 1 -use_timeline 1 -adaptation_sets "id=0,streams=v id=1,streams=a" dash/tl/manifest.mpd
+# Segments cut MID-GOP (keyframe every 4s, segment every 6s), as many IPTV
+# restreams are: most segments start on a non-key frame. Exposes any decoder
+# reset at segment boundaries as a visible glitch every 6s.
+mkdir -p gop
+$FF -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i "sine=frequency=440:sample_rate=48000" -t 120 \
+    -c:v libx264 -preset ultrafast -b:v 2500k -g 100 -keyint_min 100 -sc_threshold 0 -pix_fmt yuv420p \
+    -c:a aac -b:a 128k -f segment -segment_time 6 -break_non_keyframes 1 -segment_format mpegts \
+    -segment_list gop/index.m3u8 -segment_list_type m3u8 -segment_list_flags +live gop/seg%03d.ts
+grep -q ENDLIST gop/index.m3u8 || echo "#EXT-X-ENDLIST" >> gop/index.m3u8
 rm -f base.mp4
 touch .done
 echo "fixtures ready: $OUT ($(du -sh . | cut -f1))"
