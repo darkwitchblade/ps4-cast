@@ -29,6 +29,7 @@
 #include "struct.h"
 #include "agent_proto.h"
 #include "sha256.h"
+#include "waker.h"
 
 #ifndef AGENT_PORT
 #define AGENT_PORT 9192
@@ -325,6 +326,7 @@ static void handle_client(Agent *a, int fd) {
 
     if (agent_parse(a->packet, len, &a->req) != 0) { reply(fd, "ERROR packet\n"); return; }
     if (a->req.cmd == AGENT_CMD_STOP) { reply(fd, "BYE\n"); a->stop = 1; return; }
+    if (a->req.cmd == AGENT_CMD_LAUNCH) { waker_launch(a->status, sizeof a->status); reply(fd, a->status); return; }
     do_install(a);
     reply(fd, a->status);
 }
@@ -405,20 +407,25 @@ int main(void) {
         return -1;
     }
 
+    // The waker keeps the agent resident (it is what opens PS4 Cast on a cast),
+    // so the old 8 h idle exit no longer applies. Installs stay authenticated.
+    waker_setup(a->notify, a->uid);
     a->lastActive = now_sec();
     while (!a->stop) {
-        if (now_sec() - a->lastActive > AGENT_IDLE_SEC) break;
         fd_set rd;
         FD_ZERO(&rd);
         FD_SET(a->listenFd, &rd);
-        struct timeval tv = { 30, 0 };
-        int n = select(a->listenFd + 1, &rd, NULL, NULL, &tv);
-        if (n < 0) { sleep_ms(500); continue; }
-        if (n == 0) continue;
-        int fd = accept(a->listenFd, NULL, NULL);
-        if (fd < 0) continue;
-        handle_client(a, fd);
-        close(fd);
+        int wfd = waker_fd(), maxfd = a->listenFd;
+        if (wfd >= 0) { FD_SET(wfd, &rd); if (wfd > maxfd) maxfd = wfd; }
+        struct timeval tv = { 1, 0 };
+        int n = select(maxfd + 1, &rd, NULL, NULL, &tv);
+        if (n > 0 && wfd >= 0 && FD_ISSET(wfd, &rd)) waker_on_readable();
+        if (n > 0 && FD_ISSET(a->listenFd, &rd)) {
+            int fd = accept(a->listenFd, NULL, NULL);
+            if (fd >= 0) { handle_client(a, fd); close(fd); }
+        }
+        if (n < 0) sleep_ms(500);
+        waker_tick();
     }
     close(a->listenFd);
     if (a->notify) a->notify(222, a->stop ? "PS4 Cast deploy agent stopped" : "PS4 Cast deploy agent stopped (idle)");

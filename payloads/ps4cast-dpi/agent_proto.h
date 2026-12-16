@@ -14,7 +14,7 @@
 //   agent  -> client : one status line ("READY ...", "ERROR ...", "BYE"), then close
 //
 // packet (the DirectPackageInstaller metadata layout, little-endian):
-//   cmd:u32 (1 = install, 0 = stop the agent)
+//   cmd:u32 (1 = install, 2 = launch PS4 Cast, 0 = stop the agent)
 //   install: url:str name:str content_id:str pkg_type:str size:u64 icon_len:u32(=0)
 //   str = len:u32 | bytes (no terminator)
 //
@@ -36,6 +36,7 @@
 
 #define AGENT_CMD_STOP    0u
 #define AGENT_CMD_INSTALL 1u
+#define AGENT_CMD_LAUNCH  2u   // open PS4 Cast as the signed-in user (no payload)
 
 typedef struct {
     uint32_t cmd;

@@ -1239,6 +1239,18 @@ int main(void) {
         // orphaned while we keep running blind. So gate all video activity on it.
         // sys_fg_user() is refreshed ~1 Hz by sys_diag_update() below.
         int userOk = (sys_fg_user() > 0);
+        {   // Tell the resident waker which signed-in user to open us as. Written
+            // only for a real user and only when it changes (never ANONYMOUS).
+            static int savedUser = 0;
+            int fu = sys_fg_user();
+            if (fu > 0 && (uint32_t)fu != 0xffffffffU && fu != savedUser) {
+                int fd = sceKernelOpen("/data/ps4cast_user.txt", 0x0201 | 0x0400, 0644);
+                if (fd >= 0) {
+                    char b[16]; int n = snprintf(b, sizeof(b), "0x%08x\n", (unsigned)fu);
+                    sceKernelWrite(fd, b, (size_t)n); sceKernelClose(fd); savedUser = fu;
+                }
+            }
+        }
         if (userOk) noUserSince = 0;
         else if (noUserSince == 0) noUserSince = now;
 

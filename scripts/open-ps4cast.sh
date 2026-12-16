@@ -71,6 +71,15 @@ if [ -n "$current" ] && { [ -z "$VER" ] || printf '%s' "$current" | grep -q "\"v
   fi
 fi
 
+# Preferred: the resident agent launches PS4 Cast as the signed-in user it
+# learned from a real session (/data/ps4cast_user.txt). No Remote Play pairing,
+# no GoldHEN re-arm. It refuses rather than launch as ANONYMOUS (CE-36329-3).
+if [ "${PS4CAST_ICON_LAUNCH:-0}" != "1" ] && [ -s "$ROOT/.ps4cast-agent-secret" ]; then
+  lr="$(PS4_IP="$PS4" python3 "$ROOT/scripts/agent-cmd.py" launch 2>&1 || true)"
+  echo "agent launch: $lr"
+  case "$lr" in READY*) wait_up; exit $? ;; esac
+fi
+
 if [ "${PS4CAST_ICON_LAUNCH:-0}" = "1" ]; then
   echo ">> Open PS4 Cast from the home-screen icon." >&2
   wait_up

@@ -49,6 +49,7 @@ int agent_parse(const uint8_t *packet, uint32_t len, AgentRequest *out) {
     out->size = 0;
     if (take_u32(&c, &out->cmd)) return -1;
     if (out->cmd == AGENT_CMD_STOP) return c.left == 0 ? 0 : -1;
+    if (out->cmd == AGENT_CMD_LAUNCH) return c.left == 0 ? 0 : -1;
     if (out->cmd != AGENT_CMD_INSTALL) return -1;
     uint32_t icon;
     if (take_str(&c, out->url, sizeof(out->url)) ||

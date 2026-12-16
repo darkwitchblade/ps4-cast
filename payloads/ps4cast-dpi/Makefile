@@ -26,7 +26,7 @@ CFLAGS += -DAGENT_PORT=9192
 LDFLAGS := -Wl,-T,$(ROOT)/payloads/ps4cast-control/payload.ld -Wl,-gc-sections
 LIB := build/lib.a
 JBC := $(wildcard $(DPI)/ps4-libjbc/*.c)
-SRCS := agent.c agent_proto.c sha256.c jb.c
+SRCS := agent.c agent_proto.c sha256.c jb.c waker.c
 
 .PHONY: all install clean
 
@@ -50,7 +50,7 @@ build/dl.o: $(DPI)/lib/dl.c | build
 $(LIB): build/crt.o build/dl.o build/syscalls.o | build
 	$(LD) -r $^ -o $@
 
-build/ps4cast-dpi.elf: $(SRCS) agent_proto.h sha256.h $(LIB) | build
+build/ps4cast-dpi.elf: $(SRCS) agent_proto.h sha256.h waker.h $(LIB) | build
 	$(CC) $(CFLAGS) $(LIB) $(SRCS) $(JBC) $(LDFLAGS) -o $@
 
 build/ps4cast-dpi.bin: build/ps4cast-dpi.elf

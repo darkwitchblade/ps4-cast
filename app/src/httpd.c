@@ -2744,15 +2744,33 @@ void httpd_init(void) {
     httpd_channels_set_push_cb(chan_tuned_push_cb);
 }
 
+// The resident waker (payloads/ps4cast-dpi/waker.c) holds our port while the
+// app is closed so a cast can open it. When we are started from the icon instead,
+// ask it to let go; it answers and stays off the port for 90 s.
+#ifndef ORBIS_NET_SO_SNDTIMEO
+#define ORBIS_NET_SO_SNDTIMEO 0x1005
+#define ORBIS_NET_SO_RCVTIMEO 0x1006
+#endif
+static void ask_waker_release(int port) {
+    int s = sceNetSocket("ps4cast_wk", ORBIS_NET_AF_INET, ORBIS_NET_SOCK_STREAM, 0);
+    if (s < 0) return;
+    int tmo = 2 * 1000 * 1000;
+    sceNetSetsockopt(s, SOL_SOCKET_PS4, ORBIS_NET_SO_RCVTIMEO, &tmo, sizeof(tmo));
+    sceNetSetsockopt(s, SOL_SOCKET_PS4, ORBIS_NET_SO_SNDTIMEO, &tmo, sizeof(tmo));
+    ps4_sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.len = sizeof(a); a.family = ORBIS_NET_AF_INET;
+    a.port = sceNetHtons((uint16_t)port); a.addr = 0x0100007f;   // 127.0.0.1, network order
+    if (sceNetConnect(s, (const OrbisNetSockaddr *)&a, sizeof(a)) == 0) {
+        static const char rq[] = "POST /waker/release HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        sceNetSend(s, rq, sizeof(rq) - 1, 0);
+        char rs[64]; sceNetRecv(s, rs, sizeof(rs), 0);
+    }
+    sceNetSocketClose(s);
+}
+
 int httpd_listen(int port) {
     if (g_started) return 0;
-    g_listen = sceNetSocket("ps4cast", ORBIS_NET_AF_INET, ORBIS_NET_SOCK_STREAM, 0);
-    if (g_listen < 0)
-        return -1;
-
-    int on = 1;
-    sceNetSetsockopt(g_listen, SOL_SOCKET_PS4, SO_REUSEADDR_PS4, &on, sizeof(on));
-
     ps4_sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.len    = sizeof(addr);
@@ -2760,10 +2778,19 @@ int httpd_listen(int port) {
     addr.port   = sceNetHtons((uint16_t)port);
     addr.addr   = 0;  // INADDR_ANY
 
-    if (sceNetBind(g_listen, (const OrbisNetSockaddr *)&addr, sizeof(addr)) < 0) {
+    // Bind, and if the port is taken (the waker), ask for it back and retry ~5 s.
+    for (int attempt = 0; ; attempt++) {
+        g_listen = sceNetSocket("ps4cast", ORBIS_NET_AF_INET, ORBIS_NET_SOCK_STREAM, 0);
+        if (g_listen < 0)
+            return -1;
+        int on = 1;
+        sceNetSetsockopt(g_listen, SOL_SOCKET_PS4, SO_REUSEADDR_PS4, &on, sizeof(on));
+        if (sceNetBind(g_listen, (const OrbisNetSockaddr *)&addr, sizeof(addr)) == 0) break;
         sceNetSocketClose(g_listen);
         g_listen = -1;
-        return -2;
+        if (attempt >= 20) return -2;
+        if (attempt == 0) ask_waker_release(port);
+        sceKernelUsleep(250 * 1000);
     }
     if (sceNetListen(g_listen, 8) < 0) {
         sceNetSocketClose(g_listen);
