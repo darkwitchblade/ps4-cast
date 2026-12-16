@@ -257,10 +257,19 @@ int resolve_page(const char *pageUrl, char *out, int cap) {
     int yt = youtube_page(pageUrl, ytPage, sizeof(ytPage));
     if (yt)
         snprintf(withHdrs, sizeof(withHdrs), "%s|User-Agent=%s&Cookie=SOCS=CAI", ytPage, DESKTOP_UA);
-    else
+    else {
+        // A player frame sent by the phone helper arrives as
+        // "frameUrl|Referer=<parent page>": embeds usually only serve the page
+        // that embeds them, so keep that Referer for the frame fetch instead of
+        // replacing it with the frame's own URL.
+        char ref[1024] = "";
+        const char *h = urlopt_headers();
+        const char *r = h ? strstr(h, "Referer: ") : NULL;
+        if (r) { r += 9; int n = (int)strcspn(r, "\r\n"); if (n > 0 && n < (int)sizeof(ref)) { memcpy(ref, r, (size_t)n); ref[n] = 0; } }
         snprintf(withHdrs, sizeof(withHdrs),
                  "%s|User-Agent=%s&Referer=%s",
-                 pageUrl, "Mozilla/5.0 (SMART-TV; Linux) AppleWebKit/537.36", pageUrl);
+                 pageUrl, "Mozilla/5.0 (SMART-TV; Linux) AppleWebKit/537.36", ref[0] ? ref : pageUrl);
+    }
     char clean[1400];
     urlopt_apply(withHdrs, clean, sizeof(clean));
 

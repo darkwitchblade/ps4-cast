@@ -151,6 +151,9 @@ input[type=range].seek::-moz-range-thumb{width:17px;height:17px;border:0;border-
  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.detected .url{font-size:11px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
 .flow-actions{display:flex;gap:8px;margin-top:14px}.flow-actions button{height:42px;border-radius:8px;border:1px solid var(--line2);
  background:var(--surf2);color:var(--txt);font:700 14px inherit;padding:0 14px;cursor:pointer}.flow-actions .primary{flex:1;border:0;background:var(--acc);color:#fff}
+.handoff-frames{display:flex;flex-direction:column;gap:8px;margin:10px 0 4px}
+.handoff-frames a{display:block;padding:11px 13px;border-radius:10px;border:1px solid var(--line2);color:var(--txt);text-decoration:none;font-weight:700;font-size:14px}
+.handoff-frames a small{display:block;font-weight:400;color:var(--faint);font-size:11px;margin-top:2px;word-break:break-all}
 .helper-tabs{display:flex;padding:4px;gap:4px;background:var(--bg2);border:1px solid var(--line);border-radius:8px;margin:2px 0 13px}
 .helper-tabs button{flex:1;height:34px;border:0;border-radius:8px;background:transparent;color:var(--mut);font:700 13px inherit;cursor:pointer}
 .helper-tabs button.on{background:var(--surf2);color:var(--txt)}
@@ -445,6 +448,7 @@ input[type=range].seek::-moz-range-thumb{width:17px;height:17px;border:0;border-
    <div class="mediaic"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></div>
    <div class="meta"><div class="name" id="handoffName" dir="auto">Detected video</div><div class="url" id="handoffUrl" dir="ltr"></div></div>
   </div>
+  <div class="handoff-frames" id="handoffFrames" hidden></div>
   <div class="flow-actions"><button onclick="closeHandoff()">Cancel</button><button class="primary" id="handoffCast" onclick="confirmHandoff()">Cast</button></div>
  </section>
 </div>
@@ -533,7 +537,7 @@ function setMode(mode){webMode=mode==='iptv'?'iptv':'cast';$('viewCast').hidden=
 // This function is serialized into the phone helper. Keep it self-contained:
 // it runs in an arbitrary third-party page, not in the PS4 Cast web UI.
 function ps4CastDetector(base,returnToShortcut){
- var found=[],seen={};
+ var found=[],seen={},players=[];
  function add(raw,score){
   if(!raw||/^blob:|^data:/i.test(raw))return;
   var u='';try{u=new URL(raw,location.href).href}catch(e){return}
@@ -549,7 +553,14 @@ function ps4CastDetector(base,returnToShortcut){
    var src=m.querySelectorAll('source');for(var j=0;j<src.length;j++)add(src[j].src,1000);
   }
   var frames=doc.querySelectorAll('iframe');
-  for(var k=0;k<frames.length;k++){try{if(frames[k].contentDocument)scan(frames[k].contentDocument)}catch(e){}}
+  for(var k=0;k<frames.length;k++){
+   var fr=frames[k],inside=null;try{inside=fr.contentDocument}catch(e){}
+   if(inside){try{scan(inside)}catch(e){}continue}
+   /* Cross-origin player frame: we cannot look inside it, but its address is
+      visible. Bigger frames first -- the player is usually the largest. */
+   var fs='';try{fs=new URL(fr.getAttribute('src')||'',location.href).href}catch(e){}
+   if(/^https?:/i.test(fs)){var area=(fr.offsetWidth||0)*(fr.offsetHeight||0);if(area>=120*90)players.push({src:fs,area:area})}
+  }
  }
  try{scan(document)}catch(e){}
  try{
@@ -557,6 +568,10 @@ function ps4CastDetector(base,returnToShortcut){
   for(var i=0;i<entries.length;i++){
    var n=entries[i].name||'';
    if(/\.m3u8(?:$|[?#])/i.test(n))add(n,900+Math.min(i,199)/1000);
+   else if(/\.mpd(?:$|[?#])/i.test(n))add(n,880+Math.min(i,199)/1000);
+   else if((entries[i].initiatorType==='xmlhttprequest'||entries[i].initiatorType==='fetch')&&
+           /(?:^|[\/_.-])(?:master|manifest|playlist)(?:[\/_.?-]|$)/i.test(n)&&!/\.(?:js|json|css|png|jpe?g|webp|svg|vtt|srt)(?:$|[?#])/i.test(n))
+    add(n,600+Math.min(i,199)/1000);
    else if(/\.(mp4|m4v|mkv|webm|mov|avi)(?:$|[?#])/i.test(n))add(n,700+Math.min(i,199)/1000);
   }
  }catch(e){}
@@ -564,7 +579,8 @@ function ps4CastDetector(base,returnToShortcut){
  found.sort(function(a,b){return b.score-a.score});
  var stream=found.length?found[0].url:'';
  var target=base+'url='+encodeURIComponent(stream)+'&title='+encodeURIComponent(document.title||'Detected video')+
-            '&page='+encodeURIComponent(location.href)+(stream?'':'&error=no-direct');
+            '&page='+encodeURIComponent(location.href)+(stream?'':'&error=no-direct')+
+            (players.length?'&frames='+encodeURIComponent(JSON.stringify(players.sort(function(a,b){return b.area-a.area}).slice(0,4).map(function(p){return p.src}))):'');
  if(returnToShortcut){completion(target);return}
  var opened=null;try{opened=window.open(target,'_blank')}catch(e){}
  if(!opened)location.href=target;
@@ -601,13 +617,19 @@ async function copyHelper(){
  else setTimeout(function(){helperTab(helperKind)},1400);
 }
 
+var handoffPage='',handoffFrames=[];
 function initHandoff(){
  if(location.pathname!=='/handoff')return;
  setMode('cast');
  var p=new URLSearchParams(location.hash.replace(/^#/,''));
  handoffMediaUrl=p.get('url')||'';var title=p.get('title')||'Detected video';
+ handoffPage=p.get('page')||'';try{handoffFrames=JSON.parse(p.get('frames')||'[]')}catch(e){handoffFrames=[]}
  $('handoff').hidden=false;$('handoffName').textContent=title;$('handoffUrl').textContent=handoffMediaUrl;
- if(!handoffMediaUrl){
+ if(!handoffMediaUrl&&handoffFrames.length){
+  $('handoffTitle').textContent='Video is inside a player';
+  $('handoffLead').textContent='The stream is inside an embedded player. PS4 Cast will look inside it for you.';
+  $('handoffUrl').textContent=handoffFrames[0];$('handoffCast').textContent='Find & cast';
+ }else if(!handoffMediaUrl){
   $('handoffTitle').textContent='No direct video found';
   $('handoffLead').textContent='This page may use DRM, a protected player, or a hidden media source.';
   $('handoffMedia').hidden=true;$('handoffCast').textContent='Open PS4 Cast';
@@ -615,10 +637,55 @@ function initHandoff(){
   $('handoffTitle').textContent='Cast this video?';$('handoffLead').textContent='A playable media link was detected in your browser.';
  }
 }
+/* Offer each player frame as its own page: opened top-level, the player runs its
+   own JavaScript in this browser, and the helper can then see its stream. */
+function showFrameButtons(lead){
+ $('handoffLead').textContent=lead;var box=$('handoffFrames');box.innerHTML='';
+ handoffFrames.forEach(function(f,i){var a=document.createElement('a');a.href=f;a.target='_self';
+  a.innerHTML='Open the player'+(handoffFrames.length>1?' '+(i+1):'')+'<small></small>';a.lastChild.textContent=f;box.appendChild(a)});
+ box.hidden=!handoffFrames.length;
+}
+async function waitForPlayback(sec){
+ var t0=Date.now();
+ while(Date.now()-t0<sec*1000){await new Promise(function(r){setTimeout(r,1000)});var j=await getj('/status');
+  if(j&&j.active==1&&/playing/i.test(j.status||''))return 'ok';
+  if(j&&j.error_code)return 'error'}
+ return 'timeout';
+}
+async function castViaCompanion(url){
+ var j=await getj('/status');var c=j&&j.companion;if(!c)return null;
+ try{var r=await fetch(c+'/cast',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:url})});return r.ok}catch(e){return null}
+}
 function closeHandoff(){window.close();setTimeout(function(){location.replace('/')},120)}
 async function confirmHandoff(){
+ var b=$('handoffCast');
+ if(!handoffMediaUrl&&handoffFrames.length){
+  b.disabled=true;b.textContent='Looking…';
+  // 1) a Mac page resolver, if running: a real browser, best odds
+  $('handoffLead').textContent='Asking the page resolver…';
+  var viaMac=handoffPage?await castViaCompanion(handoffPage):null;
+  if(viaMac){$('handoffTitle').textContent='Sent to PS4';$('handoffLead').textContent='Found by the page resolver. Playback is starting.';b.textContent='Sent';setTimeout(function(){location.replace('/')},900);return}
+  // 2) the console looks inside each player frame, sending the page as Referer
+  for(var i=0;i<handoffFrames.length;i++){
+   $('handoffLead').textContent='Looking inside the player'+(handoffFrames.length>1?' '+(i+1)+'/'+handoffFrames.length:'')+'…';
+   var spec=handoffFrames[i]+(handoffPage?'|Referer='+encodeURIComponent(handoffPage):'');
+   await post('/avplay',spec);
+   if(await waitForPlayback(20)==='ok'){$('handoffTitle').textContent='Playing on the TV';$('handoffLead').textContent='Found inside the embedded player.';b.textContent='Done';setTimeout(function(){location.replace('/')},900);return}
+  }
+  // 3) let this browser run the player itself
+  b.disabled=false;b.textContent='Try again';
+  showFrameButtons('This player builds its link in JavaScript. Open it below, then tap the PS4 Cast helper again on that page.');
+  return;
+ }
+ if(/\.mpd(?:$|[?#])/i.test(handoffMediaUrl)){
+  b.disabled=true;b.textContent='Sending…';
+  var ok=await castViaCompanion(handoffMediaUrl);
+  if(ok){$('handoffTitle').textContent='Sent to PS4';$('handoffLead').textContent='DASH stream sent through the page resolver.';b.textContent='Sent';setTimeout(function(){location.replace('/')},900)}
+  else{b.disabled=false;b.textContent='Retry';$('handoffLead').textContent='This is a DASH stream. For now it needs the Mac page resolver running (node tools/page-resolver/server.mjs).'}
+  return;
+ }
  if(!handoffMediaUrl){location.replace('/');return}
- var b=$('handoffCast');b.disabled=true;b.textContent='Sending…';var r=await post('/avplay',handoffMediaUrl);
+ b.disabled=true;b.textContent='Sending…';var r=await post('/avplay',handoffMediaUrl);
  if(r&&r.ok){$('handoffTitle').textContent='Sent to PS4';$('handoffLead').textContent='Playback is starting on the TV.';b.textContent='Sent';setTimeout(function(){location.replace('/')},700)}
  else{b.disabled=false;b.textContent='Retry';$('handoffLead').textContent='The PS4 did not accept the request. Check that the receiver is still open.'}
 }

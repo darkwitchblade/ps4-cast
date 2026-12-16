@@ -1,0 +1,4 @@
+<!doctype html><meta charset="utf-8"><title>Outer page with an embedded player</title>
+<h1>A site that embeds its player from another origin</h1>
+<iframe id="pl" width="800" height="450" allow="autoplay"></iframe>
+<script>document.getElementById("pl").src = "http://localhost:" + (+location.port - 1) + "/blob-page.html";</script>
