@@ -1,4 +1,5 @@
 #include "httpd.h"
+#include "netpolicy.h"
 #include "httpd_channels.h"
 #include "aseg.h"
 #include "tls.h"
@@ -140,6 +141,14 @@ static const char *ci_strstr(const char *hay, const char *needle);  // defined b
 // the TV (Square opens a 2-minute window), which on a home LAN was mostly
 // friction. Turn it on in Settings if other people share the network.
 static int g_cfgPair = 0;              // require the pairing token on mutations
+// Page-resolver companion (tools/page-resolver/server.mjs on a Mac): it announces
+// its base URL every 30s. The phone UI shows "Play a web page" only while one has
+// been heard from recently. LAN addresses only -- it is a LAN tool by design.
+static char     g_companion[96] = "";
+static uint64_t g_companionAt = 0;
+static int companion_live(void) {
+    return g_companion[0] && sceKernelGetProcessTime() - g_companionAt < 90ULL * 1000 * 1000;
+}
 // ---- pairing token ---------------------------------------------------------
 // The receiver accepts commands from anyone on the LAN. A per-install token,
 // shown on the TV (URL text + QR), gates every state-changing endpoint. Exempt
@@ -1945,6 +1954,7 @@ static void handle_client(OrbisNetId c) {
              httpd_chan_count(), httpd_chan_current(), httpd_channels_version(), g_lists_ver,
              player_buffer_pct(), (unsigned long long)player_rx_total());
         json_str(json, cap, &o, sys_diag_get(), 159);
+        JAPP(",\"companion\":"); json_str(json, cap, &o, companion_live() ? g_companion : "", 95);
         JAPP(",\"fps\":%d,\"avsync\":%d,\"error_code\":", sys_get_fps(), player_get_avsync());
         json_str(json, cap, &o, player_error_code(), 31);
         JAPP(",\"error_message\":"); json_str(json, cap, &o, player_error_message(), 255);
@@ -2198,6 +2208,20 @@ static void handle_client(OrbisNetId c) {
     }
 
     // Settings toggle: require the pairing token on state-changing requests.
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/companion") == 0) {
+        // body: "http://<private-ip>:<port>"
+        char host[64] = ""; int port = 0;
+        if (sscanf(body, "http://%63[0-9.]:%d", host, &port) == 2 && port > 0 && port < 65536 &&
+            netpol_host_is_private(host)) {
+            snprintf(g_companion, sizeof(g_companion), "http://%s:%d", host, port);
+            g_companionAt = sceKernelGetProcessTime();
+            send_response(c, "200 OK", "text/plain", "ok", 2);
+        } else {
+            send_response(c, "400 Bad Request", "text/plain", "expected http://<lan-ip>:<port>", 31);
+        }
+        return;
+    }
+
     if (strcmp(method, "POST") == 0 && strcmp(path, "/pairing") == 0) {
         g_cfgPair = body[0] != '0';
         cfg_save();

@@ -49,3 +49,4 @@ tests/host/*.dSYM
 .ps4cast-token
 .ps4cast-agent-secret
 .ps4cast-ip
+tests/device/fixtures/
